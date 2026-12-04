@@ -108,7 +108,7 @@ int main()
 
     Shader lightingShader("shaders/basic_lighting.vs", "shaders/basic_lighting.fs");
     Shader lightCubeShader("shaders/colors_lightsource.vs", "shaders/colors_lightsource.fs");
-    Shader textureSpaceShadingShader("shaders/textureSpaceShading.vs", "shaders/textureSpaceShading.fs");
+    Shader textureSpaceShadingShader("shaders/texturespaceshading.vs", "shaders/texturespaceshading.fs");
 
 #pragma region VAO_VBO
     float vertices[] = {
@@ -219,7 +219,7 @@ int main()
         processInput(window);
 
 
-        // TSS Pass 1 - Shading in Texture Space (Only drawing 1 face bc we need unique UVs for TSS
+        // TSS Pass 1 - Shading in Texture Space
         glBindFramebuffer(GL_FRAMEBUFFER, fbo);
         glViewport(0, 0, 1024, 1024);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
@@ -229,7 +229,7 @@ int main()
         glBindTexture(GL_TEXTURE_2D, texture1);
 
         glm::mat4 model = glm::mat4(1.0f);
-        textureSpaceShadingShader.setMat4("model", model);
+        textureSpaceShadingShader.setMat4("model", model); // no view or projection matrix needed bc we dont need it
         textureSpaceShadingShader.setVec3("lightPos", lightPos);
         textureSpaceShadingShader.setVec3("viewPos", camera.Position);
         textureSpaceShadingShader.setVec3("objectColor", 1.0f, 0.5f, 0.31f);
@@ -237,7 +237,7 @@ int main()
         textureSpaceShadingShader.setInt("texture1", 0);
 
         glBindVertexArray(cubeVAO);
-        glDrawArrays(GL_TRIANGLES, 6, 6);
+        glDrawArrays(GL_TRIANGLES, 6, 6); // Only drawing 1 face bc we need unique UVs for TSS
 
         // Pass 2 - Rendering to the Screen Using the Baked Texture
         glBindFramebuffer(GL_FRAMEBUFFER, 0); // unbind the pass 1 fbo

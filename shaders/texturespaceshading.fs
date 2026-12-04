@@ -4,7 +4,7 @@ uniform vec3 objectColor;
 uniform vec3 lightColor;
 uniform vec3 lightPos;
 uniform vec3 viewPos;
-uniform sampler2D texture1; // for texture objects
+uniform sampler2D texture1; // the container image, material's base color
 
 in vec3 Normal;
 in vec3 FragPos; // will be interpolated in GPU from the 3 world position vectors of the fragment triangle
