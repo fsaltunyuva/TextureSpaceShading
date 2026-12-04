@@ -33,6 +33,13 @@ float lastFrame = 0.0f; // Time of last frame
 // lighting
 glm::vec3 lightPos(1.2f, 1.0f, 2.0f);
 
+// texture space shading
+// shading texture is a full mip chain level 0 = 1024x1024, level 1 = 512x512, ... level 10 = 1x1.
+// each level up = 4x fewer texels = 4x fewer fragment shader runs.
+const int SHADING_TEX_SIZE  = 1024;
+const int SHADING_MIP_COUNT = 11; // log2(1024) + 1
+int shadingLevel = 0; // which level pass 1 shades into and pass 2 reads from (keys 0-9)
+
 int main()
 {
 #pragma region GLFW_GLAD_CALLBACKS
@@ -198,15 +205,30 @@ int main()
     glGenTextures(1, &textureColorBuffer);
     glBindTexture(GL_TEXTURE_2D, textureColorBuffer);
 
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT); // texture wrapping option
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT); // texture wrapping option
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR); // linearly interpolate btw. closest mipmaps and sample via linear interpolation
+    // CLAMP_TO_EDGE instead of REPEAT. with REPEAT, bilinear filtering near u=1 blends with texels at u=0 (the opposite edge of the face)
+    // invisible at 1024x1024 but visible at levels like 32x32
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    // MIPMAP_NEAREST - pass 2 asks for an exact integer level with textureLod so it reads exactly that level
+    // (bilinear inside it) and never blends with a neighbouring level that was not shaded this frame.
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
 
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, 1024, 1024, 0, GL_RGB, GL_UNSIGNED_BYTE, NULL); // NULL data
+    // Allocate every mip level ourselves (NULL data = just reserve memory)
+    // We do NOT call glGenerateMipmap, it would just shrink level 0 to generate other levels but it doesnt make sense in this case bc if we fill level 0, we already pay the cost
+    for (int level = 0; level < SHADING_MIP_COUNT; ++level)
+    {
+        int size = SHADING_TEX_SIZE >> level; // 1024, 512, 256, ... 1
+        glTexImage2D(GL_TEXTURE_2D, level, GL_RGB8, size, size, 0, GL_RGB, GL_UNSIGNED_BYTE, NULL);
+    }
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_BASE_LEVEL, 0);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, SHADING_MIP_COUNT - 1);
 
+    // The last argument of glFramebufferTexture2D is the mip level to render into
+    // Here we attach level 0 only to check the FBO, inside the loop we re-attach whichever level is selected
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, textureColorBuffer, 0);
-    // glBindFramebuffer(GL_FRAMEBUFFER, 0); // unbind for now
+    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
+        std::cout << "ERROR: shading framebuffer is not complete" << std::endl;
 
     // Main loop
     while (!glfwWindowShouldClose(window))
@@ -220,8 +242,14 @@ int main()
 
 
         // TSS Pass 1 - Shading in Texture Space
+        // The pass is the same at every level, only the size of the texture we rasterize onto changes
+        int shadingSize = SHADING_TEX_SIZE >> shadingLevel; // 1024 at level 0, 256 at level 2, ...
         glBindFramebuffer(GL_FRAMEBUFFER, fbo);
-        glViewport(0, 0, 1024, 1024);
+        // render into the selected mip level of the shading texture
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, textureColorBuffer, shadingLevel);
+        // The viewport must match that level's size. UV->NDC in texturespaceshading.vs maps the face to [-1,1]
+        // the viewport turns [-1,1] into [0, shadingSize] pixels, so the face covers the whole level
+        glViewport(0, 0, shadingSize, shadingSize);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
         textureSpaceShadingShader.use();
@@ -252,6 +280,7 @@ int main()
         lightingShader.use();
 
         lightingShader.setInt("bakedShadingTexture", 0);
+        lightingShader.setInt("shadingLevel", shadingLevel); // read back exactly the level pass 1 just shaded
 
         // view/projection transformations
         glm::mat4 projection = glm::perspective(glm::radians(camera.Zoom), (float)SCR_WIDTH / (float)SCR_HEIGHT, 0.1f, 100.0f);
@@ -316,6 +345,11 @@ void processInput(GLFWwindow* window)
         camera.ProcessKeyboard(LEFT, deltaTime);
     if (glfwGetKey(window, GLFW_KEY_D) == GLFW_PRESS)
         camera.ProcessKeyboard(RIGHT, deltaTime);
+
+    // number keys pick the shading mip level: 0 = 1024x1024 ... 9 = 2x2
+    for (int key = 0; key <= 9; ++key)
+        if (glfwGetKey(window, GLFW_KEY_0 + key) == GLFW_PRESS)
+            shadingLevel = key;
 }
 
 void mouse_callback(GLFWwindow* window, double xposIn, double yposIn)
